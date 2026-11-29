@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -43,7 +44,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -60,6 +66,7 @@ import com.aura.app.core.model.Peran
 import com.aura.app.data.network.KoneksiChecker
 import com.aura.app.data.remote.GlobalSessionHandler
 import com.aura.app.data.repository.AkunRepository
+import com.aura.app.data.repository.AnalisisRepository
 import com.aura.app.data.repository.BarangRepository
 import com.aura.app.data.repository.AuthRepository
 import com.aura.app.data.repository.KeuanganRepository
@@ -85,7 +92,13 @@ import com.aura.app.ui.components.LogoutConfirmationDialog
 import com.aura.app.ui.profile.EditProfilEvent
 import com.aura.app.ui.profile.ManajemenKasirViewModel
 import com.aura.app.ui.profile.ProfilViewModel
+import com.aura.app.ui.analisis.AnalisisViewModel
 import com.aura.app.ui.screens.analisis.AnalysisScreen
+import com.aura.app.ui.screens.analisis.CorrelationScreen
+import com.aura.app.ui.screens.analisis.MovementListScreen
+import com.aura.app.ui.screens.analisis.ProportionListScreen
+import com.aura.app.ui.screens.analisis.StockRunwayScreen
+import com.aura.app.ui.screens.analisis.TrendListScreen
 import com.aura.app.ui.screens.auth.LoginScreen
 import com.aura.app.ui.screens.auth.RegisterOneScreen
 import com.aura.app.ui.screens.auth.RegisterTwoScreen
@@ -128,7 +141,10 @@ import com.aura.app.ui.theme.Soft
 import kotlinx.coroutines.launch
 
 private val ownerRoutes = setOf(
-    Routes.DASHBOARD, Routes.MENU_MANAJEMEN, Routes.ANALISIS, Routes.PROFIL, Routes.NOTIFIKASI,
+    Routes.DASHBOARD, Routes.MENU_MANAJEMEN, Routes.ANALISIS,
+    Routes.ANALISIS_PERGERAKAN, Routes.ANALISIS_UMUR_STOK, Routes.ANALISIS_PROPORSI,
+    Routes.ANALISIS_TREN, Routes.ANALISIS_KORELASI,
+    Routes.PROFIL, Routes.NOTIFIKASI,
     Routes.PENGELUARAN, Routes.DETAIL_PENGELUARAN, Routes.CATAT_PENGELUARAN,
     Routes.PEMASUKAN, Routes.DETAIL_PEMASUKAN, Routes.CATAT_PEMASUKAN,
     Routes.MANAJEMEN_BARANG, Routes.PROFIL_BARANG, Routes.TAMBAH_BARANG, Routes.CATAT_RESTOCK,
@@ -163,6 +179,11 @@ private fun RouteNavHost(
             composable(Routes.DASHBOARD) { content(Routes.DASHBOARD, it) }
             composable(Routes.MENU_MANAJEMEN) { content(Routes.MENU_MANAJEMEN, it) }
             composable(Routes.ANALISIS) { content(Routes.ANALISIS, it) }
+            composable(Routes.ANALISIS_PERGERAKAN) { content(Routes.ANALISIS_PERGERAKAN, it) }
+            composable(Routes.ANALISIS_UMUR_STOK) { content(Routes.ANALISIS_UMUR_STOK, it) }
+            composable(Routes.ANALISIS_PROPORSI) { content(Routes.ANALISIS_PROPORSI, it) }
+            composable(Routes.ANALISIS_TREN) { content(Routes.ANALISIS_TREN, it) }
+            composable(Routes.ANALISIS_KORELASI) { content(Routes.ANALISIS_KORELASI, it) }
             composable(Routes.PROFIL) { content(Routes.PROFIL, it) }
         }
         navigation(startDestination = Routes.MANAJEMEN_BARANG, route = "barang_tab_graph") {
@@ -214,6 +235,7 @@ fun AuraNavHost(
     barangRepository: BarangRepository,
     penjualanRepository: PenjualanRepository,
     keuanganRepository: KeuanganRepository,
+    analisisRepository: AnalisisRepository,
     globalSessionHandler: GlobalSessionHandler,
     koneksiChecker: KoneksiChecker,
     vm: AuraViewModel = viewModel(),
@@ -234,6 +256,10 @@ fun AuraNavHost(
         factory = KeuanganViewModel.factory(keuanganRepository, barangRepository),
     )
     val keuanganState by keuanganVm.uiState.collectAsStateWithLifecycle()
+    val analisisVm: AnalisisViewModel = viewModel(
+        factory = AnalisisViewModel.factory(analisisRepository),
+    )
+    val analisisState by analisisVm.uiState.collectAsStateWithLifecycle()
 
     val products by vm.products.collectAsStateWithLifecycle()
     val suppliers by vm.suppliers.collectAsStateWithLifecycle()
@@ -255,7 +281,7 @@ fun AuraNavHost(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    var selectedProductId by rememberSaveable { mutableStateOf("BRG-001") }
+    var selectedProductId by rememberSaveable { mutableStateOf("") }
     var editProductId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSupplierId by rememberSaveable { mutableStateOf("") }
     var showAvatar by remember { mutableStateOf(false) }
@@ -267,7 +293,9 @@ fun AuraNavHost(
     var selectedExpenseId by rememberSaveable { mutableStateOf("") }
     var selectedIncomeId by rememberSaveable { mutableStateOf("") }
     var hideBalance by rememberSaveable { mutableStateOf(true) }
-    var analysisTab by rememberSaveable { mutableStateOf("Ringkasan") }
+    var analisisMovementJenis by rememberSaveable { mutableStateOf("fast") }
+    var analisisProporsiJenis by rememberSaveable { mutableStateOf("profit") }
+    var analisisTrenArah by rememberSaveable { mutableStateOf("naik") }
     var search by rememberSaveable { mutableStateOf("") }
 
     val idTokoDisalinMsg = stringResource(R.string.profil_id_toko_disalin)
@@ -325,12 +353,14 @@ fun AuraNavHost(
     LaunchedEffect(sesiAktif?.akunId, sesiAktif?.idToko) {
         kasirVm.sambungkanSesi(sesiAktif)
         keuanganVm.sambungkanSesi(sesiAktif)
+        analisisVm.sambungkanSesi(sesiAktif?.idToko)
     }
 
     LaunchedEffect(route, sesiAktif?.idToko) {
         when (route) {
             Routes.K3_PEMBAYARAN -> kasirVm.muatMetodePembayaran()
-            Routes.RIWAYAT_HARI_INI, Routes.RIWAYAT_HARI_INI_OWNER -> kasirVm.muatRiwayatHariIni()
+            Routes.RIWAYAT_HARI_INI, Routes.RIWAYAT_HARI_INI_OWNER,
+            Routes.DASHBOARD, Routes.ANALISIS -> kasirVm.muatRiwayatHariIni()
         }
     }
 
@@ -380,6 +410,8 @@ fun AuraNavHost(
                 Routes.PEMASUKAN,
                 Routes.METODE_PEMBAYARAN,
                 Routes.PENGATURAN_TOKO,
+                Routes.DASHBOARD,
+                Routes.ANALISIS,
             )
         ) {
             keuanganVm.refresh()
@@ -481,7 +513,20 @@ fun AuraNavHost(
         Box(Modifier.fillMaxSize().padding(padding)) {
             RouteNavHost(navController) { activeRoute, backStackEntry ->
                 if (!ready || !startupChecked) {
-                    CircularProgressIndicator(Modifier.align(Alignment.Center), color = Red)
+                    // Dialog menggunakan koordinat seluruh window, bukan area konten
+                    // Scaffold yang sudah terpotong TopAppBar/BottomBar.
+                    Dialog(
+                        onDismissRequest = {},
+                        properties = DialogProperties(
+                            dismissOnBackPress = false,
+                            dismissOnClickOutside = false,
+                            usePlatformDefaultWidth = false,
+                        ),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Red)
+                        }
+                    }
                 } else when (activeRoute) {
                     Routes.WELCOME -> WelcomeScreen({ go(Routes.LOGIN) }, { go(Routes.REGISTER_STEP1) })
 
@@ -659,9 +704,99 @@ fun AuraNavHost(
                         )
                     }
 
-                    Routes.DASHBOARD -> DashboardScreen(keuanganState.toko, products, transactions, cashRecords, hideBalance, { hideBalance = !hideBalance }, { go(it) })
-                    Routes.MENU_MANAJEMEN -> ManagementScreen(go = { go(it) })
-                    Routes.ANALISIS -> AnalysisScreen(analysisTab, { analysisTab = it }, products, transactions, transactionItems, cashRecords, adjustments, restocks, movements)
+                    Routes.DASHBOARD -> {
+                        val dashboardCatalogVm: KatalogViewModel = viewModel(
+                            backStackEntry,
+                            factory = KatalogViewModel.factory(barangRepository),
+                        )
+                        val dashboardCatalog by dashboardCatalogVm.uiState.collectAsStateWithLifecycle()
+                        LaunchedEffect(sesiAktif?.idToko) {
+                            sesiAktif?.idToko?.let(dashboardCatalogVm::muat)
+                        }
+                        DashboardScreen(
+                            store = keuanganState.toko,
+                            products = dashboardCatalog.barang.map { it.barang },
+                            tx = kasirState.transaksiHariIni,
+                            expenses = keuanganState.pengeluaran,
+                            hide = hideBalance,
+                            toggle = { hideBalance = !hideBalance },
+                            go = { go(it) },
+                            loading = dashboardCatalog.isLoading || kasirState.isLoadingRiwayat || keuanganState.isLoading,
+                            error = dashboardCatalog.errorMessage ?: kasirState.riwayatError?.detail ?: keuanganState.errorMessage,
+                            retry = { dashboardCatalogVm.refresh(); kasirVm.muatRiwayatHariIni(); keuanganVm.refresh() },
+                        )
+                    }
+                    Routes.MENU_MANAJEMEN -> ManagementScreen(go = {
+                        if (it == Routes.PERGERAKAN_STOK || it == Routes.CATAT_RESTOCK) selectedProductId = ""
+                        go(it)
+                    })
+                    Routes.ANALISIS -> AnalysisScreen(
+                        uiState = analisisState,
+                        onSelectPeriode = { analisisVm.setPeriode(it) },
+                        onRefresh = { analisisVm.muatOverview(refreshing = true) },
+                        onToggleProporsi = analisisVm::setProporsiTab,
+                        onOpenMovement = { jenis ->
+                            analisisMovementJenis = jenis
+                            go(Routes.ANALISIS_PERGERAKAN)
+                        },
+                        onOpenRunway = { go(Routes.ANALISIS_UMUR_STOK) },
+                        onOpenProportion = { jenis ->
+                            analisisProporsiJenis = jenis
+                            go(Routes.ANALISIS_PROPORSI)
+                        },
+                        onOpenTrend = { arah ->
+                            analisisTrenArah = arah
+                            go(Routes.ANALISIS_TREN)
+                        },
+                        onOpenCorrelation = { go(Routes.ANALISIS_KORELASI) },
+                    )
+                    Routes.ANALISIS_PERGERAKAN -> MovementListScreen(
+                        jenis = analisisMovementJenis,
+                        uiState = analisisState,
+                        onSelectPeriode = { p -> analisisVm.setPeriode(p) { analisisVm.muatPergerakan(analisisMovementJenis) } },
+                        onSortChange = analisisVm::setMovementSort,
+                        onLoad = { analisisVm.muatPergerakan(analisisMovementJenis) },
+                        onOpenProduct = { productId ->
+                            selectedProductId = productId
+                            go(Routes.PROFIL_BARANG)
+                        },
+                    )
+                    Routes.ANALISIS_UMUR_STOK -> StockRunwayScreen(
+                        uiState = analisisState,
+                        onSelectPeriode = { p -> analisisVm.setPeriode(p) { analisisVm.muatUmurStok() } },
+                        onLoad = { analisisVm.muatUmurStok() },
+                        onOpenProduct = { productId ->
+                            selectedProductId = productId
+                            go(Routes.PROFIL_BARANG)
+                        },
+                    )
+                    Routes.ANALISIS_PROPORSI -> ProportionListScreen(
+                        jenis = analisisProporsiJenis,
+                        uiState = analisisState,
+                        onSelectPeriode = { p -> analisisVm.setPeriode(p) { analisisVm.muatProporsi(analisisProporsiJenis) } },
+                        onLoad = { analisisVm.muatProporsi(analisisProporsiJenis) },
+                        onOpenProduct = { productId ->
+                            selectedProductId = productId
+                            go(Routes.PROFIL_BARANG)
+                        },
+                    )
+                    Routes.ANALISIS_TREN -> TrendListScreen(
+                        arah = analisisTrenArah,
+                        uiState = analisisState,
+                        onSelectPeriode = { p -> analisisVm.setPeriode(p) { analisisVm.muatTren(analisisTrenArah) } },
+                        onSwitchArah = { arah -> analisisTrenArah = arah },
+                        onLoad = { analisisVm.muatTren(analisisTrenArah) },
+                        onOpenProduct = { productId ->
+                            selectedProductId = productId
+                            go(Routes.PROFIL_BARANG)
+                        },
+                    )
+                    Routes.ANALISIS_KORELASI -> CorrelationScreen(
+                        uiState = analisisState,
+                        onSelectPeriode = { p -> analisisVm.setPeriode(p) { analisisVm.muatKorelasi() } },
+                        onToggleProduct = analisisVm::toggleCorrelation,
+                        onLoad = { analisisVm.muatKorelasi() },
+                    )
                     Routes.NOTIFIKASI -> NotificationScreen(notifications, { vm.readNotification(it) }, { vm.readAllNotifications() }, { go(it) })
                     Routes.PENGELUARAN -> ExpenseListScreen(
                         uiState = keuanganState,
@@ -927,28 +1062,33 @@ fun AuraNavHost(
                             factory = KatalogViewModel.factory(barangRepository),
                         )
                         val katalogState by katalogVm.uiState.collectAsStateWithLifecycle()
-                        LaunchedEffect(sesiAktif?.idToko, selectedProductId) {
-                            sesiAktif?.idToko?.let {
-                                katalogVm.muatPergerakan(it, selectedProductId.takeIf(String::isNotBlank))
+                        // Halaman Pergerakan Stok dari menu Manajemen menampilkan seluruh
+                        // riwayat toko. Jangan kirim selectedProductId: nilai awalnya adalah
+                        // Refresh setiap halaman kembali aktif agar transaksi/restock terbaru
+                        // langsung ikut terbaca meskipun destination masih tersimpan di back stack.
+                        val lifecycleOwner = LocalLifecycleOwner.current
+                        DisposableEffect(lifecycleOwner, sesiAktif?.idToko, katalogVm) {
+                            val observer = LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_RESUME) {
+                                    sesiAktif?.idToko?.let { katalogVm.muatPergerakan(it) }
+                                }
                             }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                sesiAktif?.idToko?.let { katalogVm.muatPergerakan(it) }
+                            }
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                         }
                         MovementScreen(
-                            items = katalogState.pergerakan.filter {
-                                selectedProductId.isBlank() || it.barangId == selectedProductId
-                            },
+                            items = katalogState.pergerakan,
                             nextCursor = katalogState.pergerakanNextCursor,
                             loading = katalogState.isLoadingPergerakan,
                             loadingMore = katalogState.isLoadingMorePergerakan,
                             error = katalogState.errorMessage,
                             retry = {
-                                sesiAktif?.idToko?.let {
-                                    katalogVm.muatPergerakan(
-                                        it,
-                                        selectedProductId.takeIf(String::isNotBlank),
-                                    )
-                                }
+                                sesiAktif?.idToko?.let { katalogVm.muatPergerakan(it) }
                             },
-                            loadMore = { katalogVm.muatPergerakanBerikutnya(selectedProductId) },
+                            loadMore = { katalogVm.muatPergerakanBerikutnya() },
                         )
                     }
                     Routes.SUPPLIER -> {
@@ -1047,12 +1187,14 @@ fun AuraNavHost(
                         }
                         CashierScreen(
                             items = katalogState.barang.filter { it.barang.status == com.aura.app.core.model.StatusBarang.AKTIF },
+                            cartQuantities = kasirState.keranjang.associate { it.barangId to it.jumlah },
                             search = search,
                             setSearch = { search = it },
                             fileBytes = katalogState.fileBytes,
                             failedFileIds = katalogState.fileIdsGagalDimuat,
                             loadFile = katalogVm::muatFile,
                             add = kasirVm::tambahBarang,
+                            decrement = { kasirVm.ubahJumlah(it.id, -1) },
                             cart = { go(Routes.K2_CATAT_TRANSAKSI) },
                             history = { go(Routes.RIWAYAT_HARI_INI) },
                             avatar = { showAvatar = true },
@@ -1271,6 +1413,11 @@ private fun routeTitle(route: String) = mapOf(
     Routes.DASHBOARD to "Dashboard",
     Routes.MENU_MANAJEMEN to "Menu Manajemen",
     Routes.ANALISIS to "Analisis Bisnis",
+    Routes.ANALISIS_PERGERAKAN to "Pergerakan Barang",
+    Routes.ANALISIS_UMUR_STOK to "Estimasi Umur Stok",
+    Routes.ANALISIS_PROPORSI to "Proporsi Penjualan",
+    Routes.ANALISIS_TREN to "Tren Penjualan",
+    Routes.ANALISIS_KORELASI to "Korelasi Antar Produk",
     Routes.PROFIL to "Profil",
     Routes.EDIT_PROFIL to "Edit Profil",
     Routes.UBAH_KATA_SANDI to "Ubah Kata Sandi",
