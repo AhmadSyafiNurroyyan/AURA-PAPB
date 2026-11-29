@@ -2,177 +2,418 @@ package com.aura.app.ui.screens.analisis
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.app.core.model.StatusBarang
-import com.aura.app.core.model.StatusCatatanKeuangan
-import com.aura.app.core.model.StatusTransaksi
-import com.aura.app.data.local.entity.BarangEntity
-import com.aura.app.data.local.entity.ItemTransaksiEntity
-import com.aura.app.ui.keuangan.PemasukanTampilan
-import com.aura.app.data.local.entity.PengeluaranEntity
-import com.aura.app.data.local.entity.PergerakanStokEntity
-import com.aura.app.data.local.entity.TransaksiPenjualanEntity
-import com.aura.app.ui.components.*
-import com.aura.app.ui.theme.*
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import com.aura.app.data.remote.dto.AnalisisRingkasanResponseDto
+import com.aura.app.ui.analisis.AnalisisDataState
+import com.aura.app.ui.analisis.AnalisisPeriodeUi
+import com.aura.app.ui.analisis.AnalisisUiState
+import com.aura.app.ui.components.AuraRedButton
+import com.aura.app.ui.components.Heading
+import com.aura.app.ui.components.Page
+import com.aura.app.ui.components.Panel
+import com.aura.app.ui.theme.Green
+import com.aura.app.ui.theme.Ink
+import com.aura.app.ui.theme.Muted
+import com.aura.app.ui.theme.Purple
+import com.aura.app.ui.theme.Red
+import com.aura.app.ui.theme.Soft
 
 @Composable
 internal fun AnalysisScreen(
-    tab: String,
-    setTab: (String) -> Unit,
-    products: List<BarangEntity>,
-    tx: List<TransaksiPenjualanEntity>,
-    items: List<ItemTransaksiEntity>,
-    expenses: List<PengeluaranEntity>,
-    incomes: List<PemasukanTampilan>,
-    movements: List<PergerakanStokEntity>,
-    loading: Boolean = false,
-    error: String? = null,
-    retry: () -> Unit = {},
+    uiState: AnalisisUiState,
+    onSelectPeriode: (AnalisisPeriodeUi) -> Unit,
+    onRefresh: () -> Unit,
+    onToggleProporsi: (Boolean) -> Unit,
+    onOpenMovement: (String) -> Unit,
+    onOpenRunway: () -> Unit,
+    onOpenProportion: (String) -> Unit,
+    onOpenTrend: (String) -> Unit,
+    onOpenCorrelation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val successful = tx.filter { it.status == StatusTransaksi.SELESAI }
-    val successfulIds = successful.map { it.id }.toSet()
-    val revenue = successful.sumOf { it.total }
-    val costOfGoods = items.filter { it.transaksiId in successfulIds }.sumOf { it.hppSnapshot * it.jumlah }
-    val validExpenses = expenses.filter { it.status == StatusCatatanKeuangan.TERCATAT }
-    val cashOutflow = validExpenses.sumOf { it.nominal }
-    // Restock/pembelian is inventory acquisition, not an operating expense for profit.
-    val operatingExpense = validExpenses.filter { it.jenis.name == "KUSTOM" }.sumOf { it.nominal }
-    val capital = incomes.filter { it.status == "TERCATAT" && it.jenis == "KUSTOM" }.sumOf { it.nominal }
-    val activeProducts = products.filter { it.status == StatusBarang.AKTIF }
-    val stockValue = activeProducts.sumOf { it.stokSaatIni.toLong() * it.hppRataRata }
-    val soldMost = items.filter { it.transaksiId in successfulIds }
-        .groupBy { it.namaBarangSnapshot }.mapValues { (_, rows) -> rows.sumOf { it.jumlah } }
-        .maxByOrNull { it.value }?.key ?: "-"
-
-    val midnight = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    LaunchedEffect(Unit) {
+        if (uiState.overview is AnalisisDataState.Loading) {
+            onRefresh()
+        }
     }
-    val daySeries = (6 downTo 0).map { offset ->
-        val day = (midnight.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
-        val start = day.timeInMillis
-        val end = (day.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
-        val amount = successful.filter { it.dibuatPada >= start && it.dibuatPada < end }.sumOf { it.total }
-        SimpleDateFormat("EE", Locale("id", "ID")).format(Date(start)) to amount
-    }
-    val maxDay = daySeries.maxOfOrNull { it.second }?.coerceAtLeast(1L) ?: 1L
 
-    Page(modifier) {
-        Text("AURA  •  Analisis", color = Red, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        Heading("Analisis Bisnis", "Perhitungan berdasarkan transaksi, stok, dan keuangan dari server")
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            listOf("Ringkasan", "Penjualan", "Stok", "Keuangan").forEach {
-                FilterChip(selected = tab == it, onClick = { setTab(it) }, label = { Text(it, fontSize = 10.sp) })
+    Page(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Heading("Analisis Bisnis", "Ringkasan performa toko Anda")
             }
+            Text(
+                text = if (uiState.isRefreshing) "Memuat..." else "Segarkan",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Red,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !uiState.isRefreshing) { onRefresh() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
-        if (error != null) Panel {
-            Text("Data analisis belum sepenuhnya tersinkron", color = Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text(error, color = Muted, fontSize = 10.sp)
-            Text("Coba lagi", color = Red, modifier = Modifier.padding(top = 6.dp).clickable { retry() }, fontWeight = FontWeight.Bold)
-        }
-        if (loading && products.isEmpty() && tx.isEmpty() && expenses.isEmpty()) Panel { Text("Memuat data analisis dari server…", color = Muted, fontSize = 12.sp) }
-        when (tab) {
-            "Ringkasan" -> {
-                Panel {
-                    Text("Total Penjualan", color = Muted, fontSize = 11.sp)
-                    Text(money(revenue), color = Red, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("${successful.size} transaksi berhasil tercatat", color = Muted, fontSize = 10.sp)
+
+        PeriodSegmentedBar(selected = uiState.periode, onSelect = onSelectPeriode)
+        Spacer(Modifier.height(6.dp))
+
+        when (val state = uiState.overview) {
+            is AnalisisDataState.Loading -> {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = Red)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { Metric("HPP Terjual", money(costOfGoods)) }
-                    Box(Modifier.weight(1f)) { Metric("Pengeluaran", money(cashOutflow)) }
-                }
-                Metric("Estimasi Laba Operasional", money(revenue - costOfGoods - operatingExpense), "Pengeluaran operasional tidak memasukkan pembelian/restock persediaan")
-                Text("Penjualan 7 Hari Terakhir", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
+            }
+
+            is AnalisisDataState.Error -> {
                 Panel {
-                    Row(Modifier.fillMaxWidth().height(112.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                        daySeries.forEach { (day, amount) ->
-                            Column(Modifier.weight(1f).height(112.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.fillMaxWidth().height(15.dp), contentAlignment = Alignment.Center) {
-                                    Text(if (amount == 0L) "–" else compactMoney(amount), fontSize = 8.sp, color = Muted, maxLines = 1)
-                                }
-                                Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.BottomCenter) {
-                                    Box(Modifier.fillMaxWidth().height(1.dp).background(Border))
-                                    if (amount > 0L) Box(Modifier.width(18.dp).height((70f * amount.toFloat() / maxDay.toFloat()).coerceAtLeast(3f).dp).clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)).background(Red))
-                                }
-                                Spacer(Modifier.height(5.dp))
-                                Text(day, fontSize = 9.sp, color = Muted, maxLines = 1)
-                            }
-                        }
+                    Text("Gagal memuat analisis", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(Modifier.height(4.dp))
+                    Text(state.message, fontSize = 12.sp, color = Muted)
+                    Spacer(Modifier.height(10.dp))
+                    AuraRedButton(onClick = onRefresh) {
+                        Text("Coba Lagi")
                     }
                 }
-                Text("Pemasukan tambahan tercatat: ${money(capital)}", color = Muted, fontSize = 10.sp)
             }
-            "Penjualan" -> {
-                Metric("Total Penjualan", money(revenue))
-                Metric("HPP Barang Terjual", money(costOfGoods))
-                Metric("Transaksi Berhasil", successful.size.toString())
-                Metric("Rata-rata per Transaksi", money(if (successful.isEmpty()) 0 else revenue / successful.size))
-                Metric("Produk Terlaris", soldMost)
-            }
-            "Stok" -> {
-                Metric("Jumlah Produk Aktif", activeProducts.size.toString())
-                Metric("Nilai Persediaan", money(stockValue))
-                Metric("Produk Terlaris", soldMost)
-                Metric("Pergerakan Stok", movements.size.toString())
-                Metric("Restock Tercatat", movements.count { it.sumber.name == "RESTOCK" }.toString())
-                Metric("Stok Menipis", activeProducts.count { it.stokSaatIni in 1..it.stokMinimum }.toString())
-                Metric("Stok Habis", activeProducts.count { it.stokSaatIni <= 0 }.toString())
-            }
-            else -> {
-                Metric("Pengeluaran Tercatat", money(cashOutflow))
-                Metric("Pengeluaran Operasional", money(operatingExpense))
-                Metric("Pembelian / Restock", money(validExpenses.filter { it.jenis.name == "PEMBELIAN" }.sumOf { it.nominal }))
-                Metric("Pemasukan Tambahan", money(capital))
-                Panel {
-                    Text("Catatan perhitungan", fontWeight = FontWeight.Bold)
-                    Text("Laba operasional dihitung dari penjualan dikurangi HPP barang terjual dan pengeluaran kustom. Pembelian/restock diperlakukan sebagai penambahan persediaan, bukan biaya operasional.", color = Muted, fontSize = 11.sp)
-                }
-            }
-        }
-        Heading("Sumber Data", "Data yang disinkronkan dari server")
-        val counters = listOf("Barang aktif" to activeProducts.size, "Transaksi" to tx.size, "Item transaksi" to items.size, "Pengeluaran" to expenses.size, "Pergerakan stok" to movements.size)
-        counters.forEach { (label, count) ->
-            Panel {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(label, fontSize = 11.sp, color = Ink)
-                    Text(count.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                LinearProgressIndicator(progress = (count / 5000f).coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth().padding(top = 7.dp), color = Red)
-            }
-        }
-        Heading("Stok Perlu Dipantau")
-        activeProducts.filter { it.stokSaatIni <= it.stokMinimum }.sortedBy { it.stokSaatIni }.take(5).forEach { product ->
-            Panel {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text(product.nama, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text("Minimum ${product.stokMinimum} ${product.satuan}", color = Muted, fontSize = 10.sp)
-                    }
-                    Text("${product.stokSaatIni} ${product.satuan}", color = Red, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
+
+            is AnalisisDataState.Success -> {
+                OverviewContent(
+                    data = state.data,
+                    isFromCache = state.isFromCache,
+                    proporsiProfit = uiState.proporsiTabProfit,
+                    onToggleProporsi = onToggleProporsi,
+                    onOpenMovement = onOpenMovement,
+                    onOpenRunway = onOpenRunway,
+                    onOpenProportion = onOpenProportion,
+                    onOpenTrend = onOpenTrend,
+                    onOpenCorrelation = onOpenCorrelation,
+                )
             }
         }
     }
 }
 
-private fun compactMoney(value: Long): String = when {
-    value >= 1_000_000 -> "Rp${"%.1f".format(Locale("id", "ID"), value / 1_000_000.0)}jt"
-    value >= 1_000 -> "Rp${value / 1_000}k"
-    else -> "Rp$value"
+@Composable
+private fun OverviewContent(
+    data: AnalisisRingkasanResponseDto,
+    isFromCache: Boolean,
+    proporsiProfit: Boolean,
+    onToggleProporsi: (Boolean) -> Unit,
+    onOpenMovement: (String) -> Unit,
+    onOpenRunway: () -> Unit,
+    onOpenProportion: (String) -> Unit,
+    onOpenTrend: (String) -> Unit,
+    onOpenCorrelation: () -> Unit,
+) {
+    val infoLine = buildString {
+        append(AnalisisFmt.waktuSingkat(data.diperbaruiPada))
+        if (isFromCache) append(" · Data cache")
+    }
+    if (infoLine.isNotBlank()) {
+        Text(infoLine, fontSize = 11.sp, color = Muted, modifier = Modifier.padding(bottom = 6.dp))
+    }
+
+    SectionLabel("1. Ringkasan Finansial")
+    val fin = data.finansial
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Panel {
+                Text("Omzet", fontSize = 11.sp, color = Muted)
+                Text(AnalisisFmt.rupiah(fin.omzet), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                Spacer(Modifier.height(2.dp))
+                ChangeBadge(fin.omzetPerubahanPct)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Panel {
+                Text("Laba Bersih", fontSize = 11.sp, color = Muted)
+                Text(AnalisisFmt.rupiah(fin.labaBersih), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                Spacer(Modifier.height(2.dp))
+                ChangeBadge(fin.labaBersihPerubahanPct)
+            }
+        }
+    }
+
+    Panel {
+        Text("Grafik Omzet & Laba Kotor Harian", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Spacer(Modifier.height(8.dp))
+        FinancialLineChart(points = fin.harian)
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Panel {
+                Text("Laba Kotor", fontSize = 11.sp, color = Muted)
+                Text(AnalisisFmt.rupiah(fin.labaKotor), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("Gross Margin: ${AnalisisFmt.pct(fin.grossMarginPct)}", fontSize = 10.sp, color = Muted)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Panel {
+                Text("Biaya Operasional", fontSize = 11.sp, color = Muted)
+                Text(AnalisisFmt.rupiah(fin.biayaOperasional), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("Net Margin: ${AnalisisFmt.pct(fin.netMarginPct)}", fontSize = 10.sp, color = Muted)
+            }
+        }
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Panel {
+                Text("Kerugian Penyesuaian", fontSize = 11.sp, color = Muted)
+                Text(AnalisisFmt.rupiah(fin.kerugianPenyesuaian), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = DangerColor)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Panel {
+                Text("Modal Tertahan", fontSize = 11.sp, color = Muted)
+                Text(AnalisisFmt.rupiah(fin.modalTertahan), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+            }
+        }
+    }
+
+    SectionLabel("2. Volume & Pergerakan Barang")
+    val mov = data.pergerakan
+    if (mov.status == "insufficient_data") {
+        Panel {
+            Text("Fast & Slow Moving belum tersedia", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("Butuh minimal 5 barang aktif berusia ≥ 14 hari.", fontSize = 12.sp, color = Muted)
+        }
+    } else {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ClickableAnalysisCard(onClick = { onOpenMovement("fast") }, modifier = Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Fast Moving", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Green)
+                    Text("›", fontSize = 16.sp, color = Muted)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("${mov.fastCount} produk", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                val topFast = mov.fastPreview.firstOrNull()
+                Text(
+                    text = if (topFast != null) "Top: ${topFast.nama}" else "Belum ada",
+                    fontSize = 11.sp,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ClickableAnalysisCard(onClick = { onOpenMovement("slow") }, modifier = Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Slow Moving", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AmberColor)
+                    Text("›", fontSize = 16.sp, color = Muted)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("${mov.slowCount} produk", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                val zeroCount = mov.slowPreview.count { it.tidakLaku }
+                Text(
+                    text = if (zeroCount > 0) "$zeroCount tidak laku" else "Tekan lihat STR",
+                    fontSize = 11.sp,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+
+    ClickableAnalysisCard(onClick = onOpenRunway) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Estimasi Umur Stok", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text(
+                    text = if (mov.runwayKritisCount > 0) "${mov.runwayKritisCount} produk diperkirakan habis ≤ 3 hari" else "Lihat perkiraan sisa hari semua stok",
+                    fontSize = 11.sp,
+                    color = if (mov.runwayKritisCount > 0) DangerColor else Muted,
+                )
+            }
+            Text("›", fontSize = 18.sp, color = Muted)
+        }
+    }
+
+    SectionLabel("3. Proporsi Penjualan")
+    val prop = data.proporsi
+    Panel {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(true to "Profit", false to "Pengeluaran").forEach { (isProfitTab, label) ->
+                val active = proporsiProfit == isProfitTab
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) Purple else Soft)
+                        .clickable { onToggleProporsi(isProfitTab) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (active) Color.White else Ink)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        val list = if (proporsiProfit) prop.profitTop else prop.pengeluaranTop
+        val othersPct = if (proporsiProfit) prop.profitLainnyaPct else prop.pengeluaranLainnyaPct
+        val totalNom = if (proporsiProfit) prop.totalProfit else prop.totalPengeluaran
+
+        val slices = buildList {
+            list.forEachIndexed { idx, item ->
+                add(DonutSlice(item.nama, item.persentase, ChartPalette[idx % 5]))
+            }
+            if (othersPct > 0.0) {
+                add(DonutSlice("Lainnya", othersPct, ChartPalette[5]))
+            }
+        }
+
+        ProportionDonutChart(
+            slices = slices,
+            centerTitle = AnalisisFmt.rupiah(totalNom),
+            centerSubtitle = if (proporsiProfit) "Total Laba Kotor" else "Total Restock",
+        )
+
+        if (list.isEmpty()) {
+            Text("Belum ada data proporsi pada periode ini.", fontSize = 12.sp, color = Muted)
+        } else {
+            list.forEachIndexed { idx, item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(ChartPalette[idx % 5]))
+                    Text(item.nama, fontSize = 12.sp, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.kelasAbc != null) {
+                        StatusChip(item.kelasAbc, Soft, Purple)
+                    }
+                    Text(AnalisisFmt.pct(item.persentase), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
+                }
+            }
+            if (othersPct > 0.0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(ChartPalette[5]))
+                    Text("Lainnya", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
+                    Text(AnalisisFmt.pct(othersPct), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Muted)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Lihat semua ›",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = Red,
+            modifier = Modifier
+                .align(Alignment.End)
+                .clickable { onOpenProportion(if (proporsiProfit) "profit" else "pengeluaran") }
+                .padding(4.dp),
+        )
+    }
+
+    SectionLabel("4. Tren Penjualan")
+    val tr = data.tren
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ClickableAnalysisCard(onClick = { onOpenTrend("naik") }, modifier = Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Tren Naik", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Green)
+                Text("›", fontSize = 16.sp, color = Muted)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("${tr.naikCount} produk", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+            val topUp = tr.naikPreview.firstOrNull()
+            Text(
+                text = if (topUp != null) "${topUp.nama} (+${AnalisisFmt.pct(topUp.perubahanPct)})" else "Belum ada",
+                fontSize = 11.sp,
+                color = Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        ClickableAnalysisCard(onClick = { onOpenTrend("turun") }, modifier = Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Tren Turun", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DangerColor)
+                Text("›", fontSize = 16.sp, color = Muted)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("${tr.turunCount} produk", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+            val topDown = tr.turunPreview.firstOrNull()
+            Text(
+                text = if (topDown != null) "${topDown.nama} (${AnalisisFmt.pct(topDown.perubahanPct)})" else "Belum ada",
+                fontSize = 11.sp,
+                color = Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    SectionLabel("5. Korelasi Antar Produk")
+    val kor = data.korelasi
+    ClickableAnalysisCard(onClick = onOpenCorrelation) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Produk yang sering dibeli bersama", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Spacer(Modifier.height(3.dp))
+                if (kor.status == "insufficient_data") {
+                    Text(
+                        "Butuh ${kor.keranjangDibutuhkan} transaksi ≥ 2 produk (saat ini ${kor.keranjangDitemukan})",
+                        fontSize = 11.sp,
+                        color = Muted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { (kor.keranjangDitemukan.toFloat() / kor.keranjangDibutuhkan.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = Purple,
+                        trackColor = Soft,
+                    )
+                } else {
+                    Text(
+                        "${kor.jumlahProduk} produk memiliki pasangan kuat · dari ${kor.keranjangDitemukan} keranjang",
+                        fontSize = 11.sp,
+                        color = Muted,
+                    )
+                }
+            }
+            Text("›", fontSize = 18.sp, color = Muted)
+        }
+    }
+    Spacer(Modifier.height(24.dp))
 }
