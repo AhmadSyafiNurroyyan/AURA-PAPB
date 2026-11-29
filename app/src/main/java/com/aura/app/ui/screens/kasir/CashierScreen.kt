@@ -145,6 +145,7 @@ internal fun CashierScreen(
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                         .background(if (habis) Soft else Color.White)
+                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(16.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
